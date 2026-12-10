@@ -11,6 +11,9 @@ pub struct SessionUser {
 pub struct LoginPayload {
     pub username: String,
     pub password: String,
+    /// 记住登录天数：0/缺省 = 默认 7 天，-1 = 永久，>0 = 指定天数
+    #[serde(default, rename = "rememberDays")]
+    pub remember_days: i64,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
