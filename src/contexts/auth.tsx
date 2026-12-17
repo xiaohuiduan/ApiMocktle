@@ -162,7 +162,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     opts?: { rememberPassword?: boolean, rememberDays?: number },
   ) => {
     const result = await api<{ user: SessionUser, session_id: string }>('login', {
-      payload: { username, password },
+      // 天数交由后端决定 session 过期时间：0/缺省 7 天，-1 永久
+      payload: { username, password, rememberDays: opts?.rememberDays ?? 0 },
     })
     setUser(result.user)
     setSessionId(result.session_id)

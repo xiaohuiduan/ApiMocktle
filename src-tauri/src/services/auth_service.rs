@@ -3,6 +3,22 @@ use crate::db::client::Db;
 use crate::models::{AuthResult, LoginPayload, RegisterPayload, SessionUser, ChangePasswordPayload};
 use crate::services::crypto;
 
+const DEFAULT_SESSION_DAYS: i64 = 7;
+const DAY_MS: i64 = 24 * 60 * 60 * 1000;
+
+/// 按前端「保持登录状态」时长计算 session 过期时间。
+/// remember_days：0/缺省 = 默认 7 天，-1 = 永久，>0 = 指定天数。
+fn session_expires_at(remember_days: i64) -> i64 {
+    if remember_days < 0 {
+        return i64::MAX;
+    }
+
+    let days = if remember_days == 0 { DEFAULT_SESSION_DAYS } else { remember_days };
+    chrono::Utc::now()
+        .timestamp_millis()
+        .saturating_add(days.saturating_mul(DAY_MS))
+}
+
 pub fn register(
     db: &Db,
     payload: &RegisterPayload,
@@ -17,7 +33,7 @@ pub fn register(
 
     let user = auth_repo::create_user(db, &payload.username, &password_hash)?;
 
-    let expires_at = chrono::Utc::now().timestamp_millis() + 7 * 24 * 60 * 60 * 1000;
+    let expires_at = chrono::Utc::now().timestamp_millis() + DEFAULT_SESSION_DAYS * DAY_MS;
     let session_id = auth_repo::create_session(db, &user.id, expires_at)?;
 
     Ok(AuthResult {
@@ -41,7 +57,7 @@ pub fn login(
         return Err(crate::errors::AppError::Unauthorized("用户名或密码错误".into()));
     }
 
-    let expires_at = chrono::Utc::now().timestamp_millis() + 7 * 24 * 60 * 60 * 1000;
+    let expires_at = session_expires_at(payload.remember_days);
     let session_id = auth_repo::create_session(db, &user.id, expires_at)?;
 
     Ok(AuthResult {
@@ -81,4 +97,42 @@ pub fn change_password(
 
     auth_repo::update_password(db, &session_user.id, &new_hash)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn assert_within_days(days: i64, expires: i64) {
+        let now = chrono::Utc::now().timestamp_millis();
+        let expected = now + days * DAY_MS;
+
+        assert!((expires - expected).abs() < 5000, "expires={expires}, expected≈{expected}");
+    }
+
+    #[test]
+    fn default_session_expires_in_seven_days() {
+        assert_within_days(DEFAULT_SESSION_DAYS, session_expires_at(0));
+    }
+
+    #[test]
+    fn custom_session_days_are_honoured() {
+        assert_within_days(30, session_expires_at(30));
+    }
+
+    #[test]
+    fn negative_days_mean_never_expire() {
+        assert_eq!(session_expires_at(-1), i64::MAX);
+    }
+
+    #[test]
+    fn login_payload_reads_remember_days_from_ipc() {
+        let payload: LoginPayload =
+            serde_json::from_str(r#"{"username":"u","password":"p","rememberDays":-1}"#).unwrap();
+        assert_eq!(payload.remember_days, -1);
+
+        let legacy: LoginPayload =
+            serde_json::from_str(r#"{"username":"u","password":"p"}"#).unwrap();
+        assert_eq!(legacy.remember_days, 0);
+    }
 }

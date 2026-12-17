@@ -10,7 +10,7 @@ import { useStyles } from '@/hooks/useStyle'
 import { css } from '@emotion/css'
 
 export function InputSearch() {
-  const { setMenuSearchWord } = useMenuHelpersContext()
+  const { menuSearchWord, setMenuSearchWord } = useMenuHelpersContext()
 
   const inputProps = useCompositionInput(
     useCallback(
@@ -38,7 +38,14 @@ export function InputSearch() {
 
   return (
     <div className={`flex-1 overflow-hidden transition-colors ${styles.inputBox}`}>
-      <Input {...inputProps} allowClear prefix={<SearchIcon size={14} />} variant="borderless" />
+      {/* 受控：组件重新挂载后仍与 menuSearchWord 保持一致 */}
+      <Input
+        {...inputProps}
+        allowClear
+        prefix={<SearchIcon size={14} />}
+        value={menuSearchWord ?? ''}
+        variant="borderless"
+      />
     </div>
   )
 }
