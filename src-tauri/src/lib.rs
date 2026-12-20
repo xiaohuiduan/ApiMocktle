@@ -5,6 +5,7 @@ pub mod http;
 pub mod models;
 mod portable;
 pub mod services;
+mod summon_hotkey;
 
 
 use std::sync::Arc;
@@ -22,6 +23,11 @@ pub fn run() {
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(summon_hotkey::on_shortcut)
+                .build(),
+        )
         .setup(|app| {
             // 便携版只认 <exe 同级>/data，不回退 app_data_dir，避免读到安装版数据
             #[cfg(feature = "portable")]
@@ -77,7 +83,9 @@ pub fn run() {
                 });
             }
 
+            let hotkey_config = app_config.clone();
             app.manage(app_config);
+            app.manage(summon_hotkey::init(app.handle(), &hotkey_config));
 
             // Share Server handle（不自动启动，由前端命令启动）
             let share_handle = Arc::new(http::share_server::ShareServerHandle::new());
@@ -140,6 +148,11 @@ pub fn run() {
             // App config
             commands::app_config_cmd::get_app_config,
             commands::app_config_cmd::set_app_config,
+            // Global summon hotkey
+            commands::summon_hotkey::get_summon_hotkey_state,
+            commands::summon_hotkey::begin_summon_hotkey_capture,
+            commands::summon_hotkey::apply_summon_hotkey,
+            commands::summon_hotkey::cancel_summon_hotkey_capture,
             // App info
             commands::app_info::get_app_version,
             // Test Folders

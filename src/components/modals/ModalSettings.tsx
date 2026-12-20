@@ -6,7 +6,7 @@ import { create, useModal } from '@ebay/nice-modal-react'
 import { invoke } from '@tauri-apps/api/core'
 import { ConfigProvider, Menu, Modal, type ModalProps, theme } from 'antd'
 import type { TFunction } from 'i18next'
-import { Code2Icon, Globe, InfoIcon, KeyRoundIcon, LanguagesIcon, SendIcon, Share2, ShirtIcon, Zap } from 'lucide-react'
+import { Code2Icon, Globe, InfoIcon, Keyboard, KeyRoundIcon, LanguagesIcon, SendIcon, Share2, ShirtIcon, Zap } from 'lucide-react'
 
 import { McpServerPanel } from '@/components/project-settings/McpServerPanel'
 import { ShareServerPanel } from '@/components/project-settings/ShareServerPanel'
@@ -15,6 +15,7 @@ import { DynamicVariablePanel } from '@/components/settings/DynamicVariablePanel
 import { LanguageSettingPanel } from '@/components/settings/LanguageSettingPanel'
 import { PersonalTokenPanel } from '@/components/settings/PersonalTokenPanel'
 import { RequestSettingsPanel } from '@/components/settings/RequestSettingsPanel'
+import { ShortcutSettingsPanel } from '@/components/settings/ShortcutSettingsPanel'
 import { ThemeEditor, useThemeContext } from '@/components/ThemeEditor'
 import { PROJECT_ABOUT_MARKDOWN } from '@/content/project-about'
 
@@ -28,6 +29,7 @@ export const enum SettingsMenuKey {
   Share = '6',
   DynamicVariables = '7',
   Language = '8',
+  Shortcuts = '9',
 }
 
 /**
@@ -54,6 +56,12 @@ export function createSettingMenuItems(t: TFunction): SettingMenuItem[] {
       key: SettingsMenuKey.Language,
       icon: <LanguagesIcon size={16} />,
       label: t('settings.menu.language'),
+    },
+    {
+      // 快捷键紧随语言：同属界面交互偏好
+      key: SettingsMenuKey.Shortcuts,
+      icon: <Keyboard size={16} />,
+      label: t('settings.menu.shortcuts'),
     },
     {
       key: SettingsMenuKey.Proxy,
@@ -109,13 +117,16 @@ function ThemeEditorWrapper() {
   )
 }
 
-const renderMenuContent = (props: { menuKey: SettingsMenuKey }) => {
+const renderMenuContent = (props: { menuKey: SettingsMenuKey, visible: boolean }) => {
   switch (props.menuKey) {
     case SettingsMenuKey.Appearance:
       return <ThemeEditorWrapper />
 
     case SettingsMenuKey.Language:
       return <LanguageSettingPanel />
+
+    case SettingsMenuKey.Shortcuts:
+      return <ShortcutSettingsPanel active={props.visible} />
 
     case SettingsMenuKey.Proxy:
       return <ProxySettingsForm />
@@ -261,7 +272,7 @@ export const ModalSettings = create((props: ModalSettingsProps) => {
               {selectedMenuItem?.label}
             </div>
 
-            {!!renderMenuKey && renderMenuContent({ menuKey: renderMenuKey })}
+            {!!renderMenuKey && renderMenuContent({ menuKey: renderMenuKey, visible: modal.visible })}
           </div>
         </div>
       </Modal>

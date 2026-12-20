@@ -29,11 +29,32 @@ impl AppConfigService {
         cache.get(key).cloned()
     }
 
-    pub fn set(&self, key: &str, value: serde_json::Value) {
-        let mut cache = self.cache.lock().unwrap();
+    /// 写入配置并在失败时返回错误；缓存也回滚到写入前的值。
+    ///
+    /// 全局呼出快捷键需要据此判断“保存成功”，不能复用会吞掉写盘错误的 [`Self::set`]。
+    pub fn try_set(&self, key: &str, value: serde_json::Value) -> Result<(), String> {
+        let mut cache = self.cache.lock().map_err(|_| "配置锁已损坏".to_string())?;
+        let previous = cache.get(key).cloned();
         cache.insert(key.to_string(), value);
-        if let Ok(content) = serde_json::to_string_pretty(&*cache) {
-            fs::write(&self.config_path, content).ok();
+        let result = match serde_json::to_string_pretty(&*cache) {
+            Ok(content) => fs::write(&self.config_path, content).map_err(|err| format!("写入配置失败：{err}")),
+            Err(err) => Err(format!("序列化配置失败：{err}")),
+        };
+        if let Err(err) = result {
+            match previous {
+                Some(value) => {
+                    cache.insert(key.to_string(), value);
+                }
+                None => {
+                    cache.remove(key);
+                }
+            }
+            return Err(err);
         }
+        Ok(())
+    }
+
+    pub fn set(&self, key: &str, value: serde_json::Value) {
+        let _ = self.try_set(key, value);
     }
 }

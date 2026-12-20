@@ -73,6 +73,13 @@ It bundles account management, project management, API catalogs, document and da
 - Unified icon system powered by lucide, 885 built-in icons
 - **Internationalisation: English and Simplified Chinese, switchable at runtime** (Settings → Language). See [i18n](#internationalisation)
 
+### Global summon shortcut
+
+- Default `Ctrl+O`: press it in any app to show and focus the ApiMocktle main window. Press it again while the window is focused to minimize it; press again to restore.
+- The shortcut works **only while ApiMocktle is running**. It does not respond after exit and does not add auto-start, background residency or a tray icon.
+- Change it or restore the default in Settings → Shortcuts. Changes apply immediately and persist across restarts. Invalid or occupied combinations show an error and keep the previous shortcut.
+- Like any global shortcut, it takes precedence over the same key in other apps. For example, while ApiMocktle is running, pressing `Ctrl+O` elsewhere is handled by ApiMocktle first. Change the shortcut if that conflicts with your workflow.
+
 ## Internationalisation
 
 The UI ships in English and Simplified Chinese.
