@@ -119,6 +119,7 @@ fn to_yapi_cat(row: &ApiMenuData) -> Value {
         "name": row.name,
         "desc": "",
         "index": 0,
+        "parentId": row.parent_id,
     })
 }
 
@@ -166,7 +167,7 @@ fn normalize_parent_id(raw: Option<&str>) -> Option<String> {
 
 fn upsert_menu_item_data(
     db: &Db, project_id: &str, existing: &ApiMenuData, folder_id: &str,
-    name: &str, api_details: &Value,
+    name: &str, api_details: &Value, move_to: Option<&str>,
 ) -> Result<Value, crate::errors::AppError> {
     let current_data = existing.data_json.clone().unwrap_or(Value::Object(serde_json::Map::new()));
     let next_data = if let Value::Object(ref cur) = current_data {
@@ -185,12 +186,17 @@ fn upsert_menu_item_data(
     } else { api_details.clone() };
 
     let old_parent_id = normalize_parent_id(existing.parent_id.as_deref());
-    // 归属规则：已有归类优先，folder_id 只在首次落位（或孤儿记录）时生效。
+    // 归属规则：默认已有归类优先，folder_id 只在首次落位（或孤儿记录）时生效。
     // 同一个 METHOD+path 常被 Controller 与各调用方的 Feign 各推一次，后到的一份
     // 只更新内容，不把接口从先到的分类里搬走（否则先到的分类会空掉甚至被删）。
-    let next_parent_id = old_parent_id
-        .clone()
-        .or_else(|| normalize_parent_id(Some(folder_id)));
+    // 调用方显式带了记录 id（move_to = Some）时例外：这是明确的「把这个接口放到
+    // 该目录」请求（插件从旧平铺分类迁移到 模块→类 目录时用），允许改归属。
+    let next_parent_id = match move_to {
+        Some(pid) => normalize_parent_id(Some(pid)),
+        None => old_parent_id
+            .clone()
+            .or_else(|| normalize_parent_id(Some(folder_id))),
+    };
     let updates = serde_json::json!({ "name": name, "data": next_data, "parentId": next_parent_id });
     menu_repo::update_menu_item(db, project_id, &existing.id, &updates)?;
 
@@ -440,7 +446,12 @@ async fn handle_cat_get_menu(
     let mut cats: Vec<Value> = items.iter().filter(|i| i.menu_type == "apiDetailFolder").map(to_yapi_cat).collect();
     if cats.is_empty() {
         match ensure_default_folder(&state.db, &project_id) {
-            Ok(fid) => cats.push(serde_json::json!({ "_id": fid, "name": "默认分类", "desc": "", "index": 0 })),
+            // 与 to_yapi_cat 的输出保持一致：客户端靠 `parentId` 字段是否存在（根目录
+            // 为 null）判断服务端是否支持嵌套目录，漏掉它会让空项目第一次导出被当成
+            // 旧版 YApi，平铺建出「类名」目录。
+            Ok(fid) => cats.push(serde_json::json!({
+                "_id": fid, "name": "默认分类", "desc": "", "index": 0, "parentId": null
+            })),
             Err(e) => return yapi_error(&format!("创建默认分类失败: {e}")),
         }
     }
@@ -663,7 +674,7 @@ async fn handle_interface_save(
 
     if let Some(existing_id) = body.get("id").and_then(|v| v.as_str()) {
         match menu_repo::get_menu_item(&state.db, &project_id, existing_id) {
-            Ok(Some(existing)) => match upsert_menu_item_data(&state.db, &project_id, &existing, &catid, title, &api_details) {
+            Ok(Some(existing)) => match upsert_menu_item_data(&state.db, &project_id, &existing, &catid, title, &api_details, Some(&catid)) {
                 Ok(result) => {
                     emit_yapi_push(&state, &project_id, PUSH_KIND_MERGED);
                     return yapi_ok(result);
@@ -675,7 +686,7 @@ async fn handle_interface_save(
         }
     }
     if let Some(existing) = find_existing_interface(&state.db, &project_id, path, method) {
-        match upsert_menu_item_data(&state.db, &project_id, &existing, &catid, title, &api_details) {
+        match upsert_menu_item_data(&state.db, &project_id, &existing, &catid, title, &api_details, None) {
             Ok(result) => {
                 emit_yapi_push(&state, &project_id, PUSH_KIND_MERGED);
                 return yapi_ok(result);
@@ -728,7 +739,7 @@ async fn handle_interface_up(
     let api_details = yapi_service::yapi_to_api_details(&yapi_data);
     let title = body.get("title").and_then(|v| v.as_str()).unwrap_or(&existing.name);
     let parent_id = existing.parent_id.clone().unwrap_or_default();
-    match upsert_menu_item_data(&state.db, &project_id, &existing, &parent_id, title, &api_details) {
+    match upsert_menu_item_data(&state.db, &project_id, &existing, &parent_id, title, &api_details, None) {
         Ok(result) => {
             emit_yapi_push(&state, &project_id, PUSH_KIND_MERGED);
             yapi_ok(result)
@@ -999,7 +1010,7 @@ mod tests {
             "createdAt": "2099-01-01T00:00:00Z",
             "updatedAt": "2099-01-01T00:00:00Z",
         });
-        upsert_menu_item_data(&db, "p1", &existing, "folder-x", "新名称", &pushed).unwrap();
+        upsert_menu_item_data(&db, "p1", &existing, "folder-x", "新名称", &pushed, None).unwrap();
 
         let updated = menu_repo::get_menu_item(&db, "p1", "menu-1").unwrap().unwrap();
         let data = updated.data_json.unwrap();
@@ -1597,5 +1608,178 @@ mod tests {
 
         let json = serde_json::to_value(&merged).unwrap();
         assert_eq!(json.get("kind").and_then(|v| v.as_str()), Some("merged"), "kind 无需 rename，序列化为同名");
+    }
+
+    // ---- getCatMenu parentId / 显式带 id 的 save 迁移归属 ----
+
+    #[tokio::test]
+    async fn cat_menu_on_empty_project_exposes_parent_id() {
+        let (db, headers) = setup_yapi_db();
+        let state = AppState { db, app_handle: None };
+
+        let menu = handle_cat_get_menu(State(state), headers, project_query()).await;
+        assert_eq!(errcode(&menu), 0);
+        let cats = menu.0.get("data").and_then(|d| d.as_array()).expect("data[]");
+        assert_eq!(cats.len(), 1, "空项目应返回刚创建的默认分类: {cats:?}");
+        assert!(
+            cats[0].get("parentId").is_some_and(|v| v.is_null()),
+            "默认分类也必须带 parentId:null，否则插件会误判服务端不支持嵌套目录: {}",
+            cats[0]
+        );
+    }
+
+    #[tokio::test]
+    async fn cat_menu_exposes_parent_id_for_nested_folders() {
+        let (db, headers) = setup_yapi_db();
+        let state = AppState { db, app_handle: None };
+
+        let root = handle_add_cat(
+            State(state.clone()),
+            headers.clone(),
+            project_query(),
+            Json(serde_json::json!({ "name": "模块A" })),
+        )
+        .await;
+        let root_id = data_id(&root);
+        let child = handle_add_cat(
+            State(state.clone()),
+            headers.clone(),
+            project_query(),
+            Json(serde_json::json!({ "name": "类A", "parent_id": root_id })),
+        )
+        .await;
+        let child_id = data_id(&child);
+
+        let menu = handle_cat_get_menu(State(state), headers, project_query()).await;
+        assert_eq!(errcode(&menu), 0);
+        let cats = menu.0.get("data").and_then(|d| d.as_array()).expect("data[]");
+        let root_item = cats
+            .iter()
+            .find(|c| c.get("_id").and_then(|v| v.as_str()) == Some(root_id.as_str()))
+            .expect("根目录项");
+        assert!(
+            root_item.get("parentId").is_some_and(|v| v.is_null()),
+            "根目录 parentId 应为 null: {root_item}"
+        );
+        let child_item = cats
+            .iter()
+            .find(|c| c.get("_id").and_then(|v| v.as_str()) == Some(child_id.as_str()))
+            .expect("子目录项");
+        assert_eq!(
+            child_item.get("parentId").and_then(|v| v.as_str()),
+            Some(root_id.as_str()),
+            "子目录 parentId 应指向父目录: {child_item}"
+        );
+    }
+
+    #[tokio::test]
+    async fn save_with_explicit_id_moves_interface_and_keeps_identity() {
+        let (db, headers) = setup_yapi_db();
+        let state = AppState { db: db.clone(), app_handle: None };
+
+        let legacy = handle_add_cat(
+            State(state.clone()),
+            headers.clone(),
+            project_query(),
+            Json(serde_json::json!({ "name": "OldController" })),
+        )
+        .await;
+        let legacy_id = data_id(&legacy);
+        let root = handle_add_cat(
+            State(state.clone()),
+            headers.clone(),
+            project_query(),
+            Json(serde_json::json!({ "name": "模块A" })),
+        )
+        .await;
+        let root_id = data_id(&root);
+        let child = handle_add_cat(
+            State(state.clone()),
+            headers.clone(),
+            project_query(),
+            Json(serde_json::json!({ "name": "类A", "parent_id": root_id })),
+        )
+        .await;
+        let child_id = data_id(&child);
+
+        let first = save_interface(&state, &headers, "旧标题", "/api/x", "GET", &legacy_id).await;
+        assert_eq!(errcode(&first), 0);
+        let api_id = data_id(&first);
+        let before = menu_repo::get_menu_item(&db, "p1", &api_id).unwrap().unwrap();
+        let stable_id = before
+            .data_json
+            .as_ref()
+            .and_then(|d| d.get("id"))
+            .and_then(|v| v.as_str())
+            .unwrap()
+            .to_string();
+
+        let body = serde_json::json!({
+            "id": api_id,
+            "title": "新标题",
+            "path": "/api/x",
+            "method": "GET",
+            "catid": child_id,
+        });
+        let moved = handle_interface_save(
+            State(state.clone()),
+            headers.clone(),
+            project_query(),
+            Bytes::from(serde_json::to_vec(&body).unwrap()),
+        )
+        .await;
+        assert_eq!(errcode(&moved), 0, "{:?}", moved.0);
+        assert_eq!(data_id(&moved), api_id, "迁移不换记录 id");
+
+        let after = menu_repo::get_menu_item(&db, "p1", &api_id).unwrap().unwrap();
+        assert_eq!(after.parent_id.as_deref(), Some(child_id.as_str()), "带 id 的 save 应移动归属");
+        assert_eq!(after.name, "新标题", "内容仍然合并");
+        let after_data = after.data_json.unwrap();
+        assert_eq!(after_data.get("id").and_then(|v| v.as_str()), Some(stable_id.as_str()), "data.id 保持稳定");
+        assert!(
+            menu_repo::get_menu_item(&db, "p1", &legacy_id).unwrap().is_none(),
+            "旧目录变空后应被清理"
+        );
+    }
+
+    #[tokio::test]
+    async fn save_without_id_keeps_first_ownership_on_new_catid() {
+        let (db, headers) = setup_yapi_db();
+        let state = AppState { db: db.clone(), app_handle: None };
+
+        let legacy = handle_add_cat(
+            State(state.clone()),
+            headers.clone(),
+            project_query(),
+            Json(serde_json::json!({ "name": "OldController" })),
+        )
+        .await;
+        let legacy_id = data_id(&legacy);
+        let root = handle_add_cat(
+            State(state.clone()),
+            headers.clone(),
+            project_query(),
+            Json(serde_json::json!({ "name": "模块A" })),
+        )
+        .await;
+        let root_id = data_id(&root);
+        let child = handle_add_cat(
+            State(state.clone()),
+            headers.clone(),
+            project_query(),
+            Json(serde_json::json!({ "name": "类A", "parent_id": root_id })),
+        )
+        .await;
+        let child_id = data_id(&child);
+
+        let first = save_interface(&state, &headers, "旧标题", "/api/x", "GET", &legacy_id).await;
+        let api_id = data_id(&first);
+        // 不带 id 的重复推送（Feign/Controller 场景）：即使给了新 catid 也不能搬走
+        let second = save_interface(&state, &headers, "新标题", "/api/x", "GET", &child_id).await;
+        assert_eq!(errcode(&second), 0);
+        assert_eq!(data_id(&second), api_id);
+        let after = menu_repo::get_menu_item(&db, "p1", &api_id).unwrap().unwrap();
+        assert_eq!(after.parent_id.as_deref(), Some(legacy_id.as_str()), "首次归属保持不变");
+        assert_eq!(after.name, "新标题", "内容仍更新");
     }
 }
