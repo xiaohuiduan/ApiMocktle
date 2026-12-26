@@ -183,7 +183,7 @@ function normalizeMenuSearchQuery(raw: string): string {
   return t
 }
 
-/** 接口管理侧栏搜索：名称、路径、HTTP 方法（不区分大小写）。 */
+/** 接口管理侧栏搜索：名称、路径任意位置、HTTP 方法（不区分大小写）。 */
 export function menuItemMatchesSearch(item: ApiMenuData, rawQuery: string): boolean {
   const q = normalizeMenuSearchQuery(rawQuery)
 
@@ -203,9 +203,9 @@ export function menuItemMatchesSearch(item: ApiMenuData, rawQuery: string): bool
 
   if (path) {
     const pathNorm = path.startsWith('/') ? path : `/${path}`
-    const qNorm = q.startsWith('/') ? q : `/${q}`
 
-    if (pathNorm.toLowerCase().includes(qNorm.toLowerCase())) {
+    // 关键字按子串命中路径任意位置；带前导 `/` 时仍按含斜杠的片段比对
+    if (pathNorm.toLowerCase().includes(q.toLowerCase())) {
       return true
     }
   }

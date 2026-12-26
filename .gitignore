@@ -63,6 +63,11 @@ runtime/
 # Rust build output
 src-tauri/target/
 src-tauri/target-test/
+/target/
+/crates/**/target/
+
+# 本地实验/构建产物（不提交）
+/artifacts/
 
 # Electron/Tauri release output
 /release/
@@ -85,6 +90,8 @@ plans/**
 /UI_OPTIMIZATION_REPORT.md
 /BODY_EDITOR_BUG_FIX.md
 .trellis
+.trail
+/bak/
 .qoder
 .pnpm-store/v11/index.db
 .agents

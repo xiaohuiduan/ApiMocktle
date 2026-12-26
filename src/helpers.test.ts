@@ -27,6 +27,26 @@ describe('menuItemMatchesSearch', () => {
     expect(menuItemMatchesSearch(createOrder, '/API/ORDER')).toBe(true)
   })
 
+  it('URL 任意位置的关键字可命中路径', () => {
+    const slabcuu = makeApi('a3', '示例接口', HttpMethod.Get, '/admin/slabcuu/ss.json')
+
+    expect(menuItemMatchesSearch(slabcuu, 'abc')).toBe(true)
+    expect(menuItemMatchesSearch(slabcuu, 'SLABCUU')).toBe(true)
+  })
+
+  it('接口名关键字可命中，路径不含关键字也可', () => {
+    const named = makeApi('a4', '这是abc示例的名字', HttpMethod.Post, '/other/x.json')
+
+    expect(menuItemMatchesSearch(named, 'abc')).toBe(true)
+  })
+
+  it('路径无前导斜杠或查询带前导斜杠均可命中', () => {
+    const noLeadingSlash = makeApi('a5', '无斜杠路径', HttpMethod.Get, 'admin/slabcuu/ss.json')
+
+    expect(menuItemMatchesSearch(noLeadingSlash, 'abc')).toBe(true)
+    expect(menuItemMatchesSearch(createOrder, '/api/order')).toBe(true)
+  })
+
   it('HTTP 方法匹配不区分大小写且要求完全相等', () => {
     expect(menuItemMatchesSearch(createOrder, 'post')).toBe(true)
     expect(menuItemMatchesSearch(createOrder, 'POST')).toBe(true)
